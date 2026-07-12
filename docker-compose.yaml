@@ -1,0 +1,76 @@
+version: "3.8"
+
+services:
+  app:
+    build: ./app
+    ports:
+      - "5000:5000"
+    depends_on:
+      - mosquitto
+      - mongodb
+      - mysql
+      - neo4j
+    environment:
+      - MQTT_HOST=mosquitto
+      - MQTT_PORT=1883
+      - MONGO_URI=mongodb://mongodb:27017/
+      - MONGO_DB=iot_bigdata
+      - MYSQL_HOST=mysql
+      - MYSQL_PORT=3306
+      - MYSQL_USER=iot_user
+      - MYSQL_PASSWORD=iot_pass
+      - MYSQL_DB=iot_bigdata
+      - NEO4J_URI=bolt://neo4j:7687
+      - NEO4J_USER=neo4j
+      - NEO4J_PASSWORD=iot_neo4j_pass
+
+  simulator:
+    build:
+      context: .
+      dockerfile: simulator.Dockerfile
+    depends_on:
+      - mosquitto
+    environment:
+      - MQTT_HOST=mosquitto
+      - MQTT_PORT=1883
+
+  mosquitto:
+    image: eclipse-mosquitto:2.0
+    ports:
+      - "1883:1883"
+    volumes:
+      - ./mosquitto.conf:/mosquitto/config/mosquitto.conf
+
+  mongodb:
+    image: mongo:6.0
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo_data:/data/db
+
+  mysql:
+    image: mysql:8.0
+    ports:
+      - "3306:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: rootpassword
+      MYSQL_DATABASE: iot_bigdata
+      MYSQL_USER: iot_user
+      MYSQL_PASSWORD: iot_pass
+    volumes:
+      - mysql_data:/var/lib/mysql
+
+  neo4j:
+    image: neo4j:5
+    ports:
+      - "7474:7474"  
+      - "7687:7687"   
+    environment:
+      - NEO4J_AUTH=neo4j/iot_neo4j_pass
+    volumes:
+      - neo4j_data:/data
+
+volumes:
+  mongo_data:
+  mysql_data:
+  neo4j_data:

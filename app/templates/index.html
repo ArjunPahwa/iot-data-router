@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>IoT Data Dashboard</title>
+    <script src="/static/chart.umd.min.js"></script>
+    <script src="/static/vis-network.min.js"></script>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background-color: #f2f2f2;
+            margin: 0;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 900px;
+            margin: 0 auto;
+            background-color: white;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 0 10px rgba(0,0,0,0.1);
+        }
+
+        h1 {
+            text-align: center;
+            color: #333;
+        }
+
+        h3 {
+            color: #333;
+            border-bottom: 1px solid #ddd;
+            padding-bottom: 5px;
+        }
+
+        .cards {
+            display: flex;
+            justify-content: space-between;
+            gap: 15px;
+            flex-wrap: wrap;
+            margin-bottom: 20px;
+        }
+
+        .card {
+            flex: 1;
+            min-width: 150px;
+            background-color: #f9f9f9;
+            border: 1px solid #ddd;
+            border-radius: 5px;
+            padding: 15px;
+            text-align: center;
+        }
+
+        .card h2 {
+            margin: 0 0 10px 0;
+            font-size: 16px;
+            color: #555;
+        }
+
+        .card p {
+            margin: 0;
+            font-size: 24px;
+            font-weight: bold;
+            color: #222;
+        }
+
+        .card small {
+            display: block;
+            margin-top: 5px;
+            color: #888;
+        }
+
+        canvas#chart {
+            width: 100% !important;
+            max-width: 850px;
+            margin: 20px auto;
+        }
+
+        #network-graph {
+            width: 100%;
+            height: 300px;
+            border: 1px solid #ddd;
+        }
+
+        .note {
+            font-size: 13px;
+            color: #777;
+            margin-top: 10px;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>IoT Data Dashboard</h1>
+    <p style="text-align:center; color:#777;">Live sensor data from MQTT, stored in MySQL, MongoDB and Neo4j</p>
+
+    <div class="cards">
+        <div class="card">
+            <h2>Temperature</h2>
+            <p><span id="t">--</span> &deg;C</p>
+            <small>MySQL</small>
+        </div>
+        <div class="card">
+            <h2>Humidity</h2>
+            <p><span id="h">--</span> %</p>
+            <small>MySQL</small>
+        </div>
+        <div class="card">
+            <h2>Air Quality</h2>
+            <p><span id="a">--</span></p>
+            <small>MongoDB</small>
+        </div>
+    </div>
+
+    <h3>Sensor History</h3>
+    <canvas id="chart"></canvas>
+
+    <h3>Device / Gateway Network</h3>
+    <div id="network-graph"></div>
+    <p class="note">Blue = device, orange = gateway. Data stored in Neo4j.</p>
+</div>
+
+<script>
+
+let chartData = {
+    labels: [],
+    datasets: [
+        { label: "Temp", data: [], borderColor: '#3b82f6', tension: 0.3 },
+        { label: "Humidity", data: [], borderColor: '#ec4899', tension: 0.3 },
+        { label: "Air", data: [], borderColor: '#f59e0b', tension: 0.3 }
+    ]
+};
+
+let chart = null;
+if (typeof Chart === "undefined") {
+    console.error("Chart.js did not load.");
+} else {
+    chart = new Chart(document.getElementById("chart"), {
+        type: "line",
+        data: chartData
+    });
+}
+
+async function updateReadings() {
+    try {
+        const res = await fetch("/data");
+        const d = await res.json();
+
+        document.getElementById("t").innerText = d.temperature !== null ? d.temperature.toFixed(1) : "--";
+        document.getElementById("h").innerText = d.humidity !== null ? d.humidity.toFixed(1) : "--";
+        document.getElementById("a").innerText = d.air_quality !== null ? d.air_quality.toFixed(0) : "--";
+
+        let time = new Date().toLocaleTimeString();
+
+        if (chart && d.temperature !== null) {
+            chartData.labels.push(time);
+            chartData.datasets[0].data.push(d.temperature);
+            chartData.datasets[1].data.push(d.humidity);
+            chartData.datasets[2].data.push(d.air_quality);
+
+            if (chartData.labels.length > 15) {
+                chartData.labels.shift();
+                chartData.datasets.forEach(ds => ds.data.shift());
+            }
+            chart.update();
+        }
+    } catch (e) { console.error("Error fetching /data:", e); }
+}
+
+
+const graphContainer = document.getElementById("network-graph");
+let network = null;
+let nodesDS, edgesDS;
+
+if (typeof vis === "undefined") {
+    graphContainer.innerText = "Graph library failed to load (check your internet connection / ad blocker).";
+    console.error("vis-network did not load from the CDN.");
+} else {
+    nodesDS = new vis.DataSet([]);
+    edgesDS = new vis.DataSet([]);
+    network = new vis.Network(graphContainer, { nodes: nodesDS, edges: edgesDS }, {
+        nodes: { shape: 'dot', size: 14 },
+        physics: { stabilization: false }
+    });
+}
+
+async function updateNetwork() {
+    if (!network) return; 
+    try {
+        const res = await fetch("/network");
+        const d = await res.json();
+        console.log("network data from /network:", d); 
+
+        const nodes = d.nodes.map(n => ({
+            id: n.id,
+            label: n.label,
+            color: n.group === 'device' ? '#3b82f6' : '#f59e0b'
+        }));
+        const edges = d.edges.map((e, i) => ({ id: i, from: e.from, to: e.to }));
+
+        nodesDS.clear(); nodesDS.add(nodes);
+        edgesDS.clear(); edgesDS.add(edges);
+    } catch (e) { console.error("Error fetching /network:", e); }
+}
+
+setInterval(updateReadings, 2000);
+setInterval(updateNetwork, 4000);
+updateReadings();
+updateNetwork();
+</script>
+</body>
+</html>
